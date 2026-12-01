@@ -218,6 +218,53 @@ def _with_trail(alerts: str, stop: float) -> str:
     return ",".join(keep + [f"trail={stop:.2f}"])
 
 
+LIVE_TARGET_FLAG = "live_target"
+LIVE_STOP_FLAG = "live_stop"
+
+
+def live_watch() -> list:
+    """
+    Ideas to watch against the LIVE prices between candle closes: running or just alerted (OPEN / PENDING), alerted ("new"), saved
+    option prices, and no live target / stop message sent yet (one of them ends the idea). Each item: key, index, side,
+    option, strike, target_price, stop_price.
+    """
+    with _lock:
+        df = _load()
+    out = []
+    for _, row in df[df["status"].isin(["OPEN", "PENDING"])].iterrows():       # PENDING = the first candle after the alert
+        alerts = str(row["alerts"]).split(",")
+        if "new" not in alerts or LIVE_TARGET_FLAG in alerts or LIVE_STOP_FLAG in alerts or "result" in alerts:
+            continue
+        levels = _json(row["option_levels"], None) or {}
+        target = _num(levels.get("target_price"))
+        try:
+            strike = int(str(row["option"]).split()[1])
+        except (IndexError, ValueError):
+            continue
+        if target is None:
+            continue
+        out.append({"key": row["key"], "index": row["index"], "side": row["side"], "option": row["option"],
+                    "strike": strike, "target_price": target, "stop_price": _num(levels.get("stop_price")),
+                    "index_target": _num(row["target"]), "index_stop": _num(row["stop"]), "entry_price": _num(levels.get("entry_price")),
+                    "interval": row["interval"]})
+    return out
+
+
+def mark_live_target(key: str, flag: str = LIVE_TARGET_FLAG) -> bool:
+    """Marks the idea as announced (BEFORE the message is sent). False when it was already marked or is gone."""
+    with _lock:
+        df = _load()
+        rows = df.index[df["key"] == key]
+        if len(rows) == 0:
+            return False
+        alerts = [t for t in str(df.loc[rows[0], "alerts"]).split(",") if t]
+        if LIVE_TARGET_FLAG in alerts or LIVE_STOP_FLAG in alerts:
+            return False
+        df.loc[rows[0], "alerts"] = ",".join(alerts + [flag])
+        _save(df)
+        return True
+
+
 def _idea_for_trail(row, fill, peak_r, latest=None) -> dict:
     return {"side": row["side"], "fill": float(fill), "risk": float(row["risk"]), "peak_r": peak_r,
             "entry": float(row["entry"]), "target": float(row["target"]), "option_levels": _json(row["option_levels"], None),

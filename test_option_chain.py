@@ -58,6 +58,11 @@ def main():
     # a contract that expires TODAY is still taken after the close, the next one is not
     today = ds.angel_option_contracts("nifty", 25350, 1, datetime(2026, 12, 1, 16, 0, tzinfo=IST))
     assert {c["expiry"] for c in today} == {date(2026, 12, 1)}
+    # more than one expiry: the nearest two, each with its own strikes around the level
+    two = ds.angel_option_contracts("nifty", 25349.65, 2, now, expiries=2)
+    assert sorted({c["expiry"] for c in two}) == [date(2026, 12, 1), date(2026, 12, 8)] and len(two) == 20, two
+    one = ds.angel_option_contracts("nifty", 25349.65, 2, now)
+    assert [c for c in two if c["expiry"] == one[0]["expiry"]] == one, "the first expiry is the same as the default"
     # near the edge of the list it does not fail
     assert ds.angel_option_contracts("nifty", 24000, 5, now)[0]["strike"] == 24800
 

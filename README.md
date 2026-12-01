@@ -23,18 +23,21 @@ For personal use only. This is not financial advice. No tool can predict the mar
 | `candle_memory.py` | The tool's memory: remembers how every finished idea ended, recalls similar past ideas, writes lessons. |
 | `live_monitor.py` | Text-only live watcher (simple version). |
 | `candle_store.py` | Your own candle database. Saves NIFTY / SENSEX candles and India VIX into `market_data.db`. Can also download a year of history, the futures volume and the option chain (open interest) from Angel One (see section 3b). |
-| `candle_analysis.py` | Explains the decision for the dashboard: the four "Live analysis" steps in the decision banner and the list of recent setups that were dropped, and why (section 3). It adds no rules. |
+| `candle_analysis.py` | Explains the decision for the dashboard: the four "Live analysis" steps in the decision banner and the list of recent setups that were dropped, and why, the "Market lean" and the "Closest to an idea" line (section 3). It adds no rules. |
 | `candle_chain.py` | Turns option open interest into the plain facts of the dashboard's Option chain card (put/call ratio, walls, change), and builds the open-interest features for the optional `oi_*` checks (section 5). |
 | `candle_research.py` | Honest checks on your saved candles: walk-forward blocks, cost stress, uncertainty range, breakdowns, extra checks (section 7c). |
 | `strategy_lab.py` | Tests other strategy types (opening-range breakout, VWAP pullback, trend continuation, mean reversion) on your saved candles against a strict pass/fail gate (section 7d). Also runs the short-target experiment (section 7e). Changes no live rules. |
+| `brain_lab.py` | Research only: trains a small learned model (scikit-learn gradient boosting) on every saved candle (options: `--global` overnight markets, `--ib` Initial Balance), re-trains it every 5 days and tests it on days it never saw, with the same pass/fail gate (section 7i). Changes no live rules. |
+| `global_cues.py` | Saves the daily closes of the global markets (S&P 500, Nasdaq, US VIX, WTI and Brent crude, gold, dollar index, dollar-rupee, US 10-year yield) from Yahoo into `market_data.db` (table `global_daily`, about 3 years). Done by the daily `collect` step. Research only: no rule or alert uses it. `python global_cues.py fetch` / `status`. |
 | `candle_baseline.py` | Reality check: compares the strategy with random entries (same exits, costs and stop sizes) to see if it beats chance (see section 7b). |
 | `test_no_lookahead.py` | Safety test: checks that the rules never use the future. |
-| `test_candle_analysis.py` | Checks that the Live analysis steps always agree with the real decision. |
+| `test_candle_analysis.py` | Checks that the Live analysis steps always agree with the real decision, the market-lean votes and labels, and that "closest to an idea" matches the real checks. |
 | `test_candle_research.py` | Checks the research maths, and the VWAP / volume / gap features (no look-ahead). |
 | `test_strategy_lab.py` | Checks the strategy lab: no look-ahead, same simulator and costs as the main backtest, the short-target maths and baseline, and that random data fails the gate. |
+| `test_brain_lab.py` | Checks the learned-model research: no look-ahead in the features, predictions only on days the model never trained on, and random-walk data does not pass the gate. |
 | `test_candle_chain.py` | Checks the open-interest facts (last value per day, previous session, walls, edge cases). |
 | `test_oi_filters.py` | Checks the open-interest features and the three optional `oi_*` checks: right numbers, no look-ahead, off by default, no numbers on thin history. |
-| `test_option_chain.py` | Checks the option-chain saving with a fake Angel One (nearest expiry, strikes, no duplicates, no running candle). |
+| `test_option_chain.py` | Checks the option-chain saving with a fake Angel One (nearest expiries, strikes, no duplicates, no running candle). |
 | `test_candle_backfill.py` | Checks the Angel One downloader and the rate-limit handling with a fake Angel One (no login, no internet). |
 | `telegram_notify.py` | Sends a short Telegram message when a new idea appears and when it ends (see section 3c). Also has the setup helpers `--check`, `--test` and `--find-chat`. |
 | `test_telegram_notify.py` | Tests the Telegram alerts with a fake Telegram, so no real bot is needed. |
@@ -54,6 +57,8 @@ For personal use only. This is not financial advice. No tool can predict the mar
 | `test_trailing_stop.py` | Checks the trailing stop rule (starts at +Rs 20, follows 15 below the highest, never moves down), the one-line Telegram message, one message per rise of Rs 3 (only for alerted ideas), the open-ideas list, and that the paper result keeps using the first stop. |
 | `test_stop_ladder.py` | Checks the older ladder steps and levels and the option-price estimate. |
 | `test_room_check.py` | Checks the `room` check: the distance maths, the check inside the rules (off by default, same entry and stop), no look-ahead, and the experiment's statistics. |
+| `test_live_target.py` | Checks the live "target price reached" and "stop loss price reached" messages: sent once when the live option price or the live index level reaches the target or stop loss, for alerted ideas that are waiting or running (CE and PE), only in market hours, and retried after a failed price read. |
+| `test_near_miss.py` | Checks the watch-only heads-up: it matches the real decision (exactly one failed must-pass check, 3 or more points, no safety block), is sent once per candle, stops at the daily limit and can be switched off. |
 | `test_alert_markets.py` | Checks that new-idea alerts go only to the markets in `ALERT_MARKETS`, and that other markets are saved without an alert (and so get no result alert). |
 | `test_waiting_ideas.py` | Checks that waiting ideas of markets nobody is looking at are settled once per candle, with one result alert and no new ideas. |
 | `test_late_trade.py` | Checks that a late-day trade is closed at the day's last candle even without a 15:25 candle, and that a running session stays open. |
@@ -121,9 +126,19 @@ Stop any of them with **Ctrl + C**.
 
 In the page: use the buttons at the top to pick NIFTY / SENSEX and 1 / 5 / 15 minute candles, and the drop-down to pick the data source (Angel One when its four values are in your `.env`, otherwise Yahoo; see section 9). The page remembers your choices, and the moon / sun button switches between dark and light theme. It refreshes every 15 seconds. The chart library and the fonts (Inter, JetBrains Mono) load from the internet, so you need internet; without it the page falls back to system fonts only if the chart library was already cached. If a refresh fails (for example Angel One is busy), the page keeps the last good numbers for up to 5 minutes and tries again by itself.
 
-**Page layout (three tiers, dark colours with a light theme):**
+**Page layout (compact design, light colours by default; the moon / sun button switches to dark):**
+- **Top bar:** the title, the **Overview / Idea history / Insights** pages, the market status, the data source and Refresh. *Overview* is the whole dashboard. *Idea history* shows only the full history table (every idea, not just the latest 10). *Insights* shows What the tool learned, Market context, Recent patterns and Skipped setups.
+- **Price row:** the market name, the big price and change, the market and candle-size buttons, and the data status with the time of the last update.
+- **Decision strip:** the answer ("No trade right now", or a CE / PE idea) and the four steps (01 Pattern, 02 Confirmation, 03 Filters, 04 Agreement). **Click a step, or the arrow at the right, to open the full reasons** (every check, what is missing, how the page reads). When there is an idea, the buy / stop loss / target tiles appear under the strip, and **Trade details** and **Open ideas** (the stop advice) appear in a row below it; both disappear when there is nothing to show.
+- **Price action** (left) with the **Option chain** (right): the chart has VWAP / EMA 9 / EMA 21 switches, the **Overlays** menu (indicators, key levels, marks, zones), the **Panels** menu (ADX, VIX, volume, OI ratio, OI build-up, RSI, MACD; each shows how many are on) and **Zoom** 50 / 100 / All (the page remembers it). Under the chart: VWAP, opening gap, volume, put/call OI, call wall and put wall. The option chain shows the expiry, a live or saved time, a bar per strike for calls and puts with their change in OI, the put/call ratio and the two walls; **More about this chain** opens the plain sentences, and **Latest finished candle** (open, high, low, close, colour, trend before) opens its pattern explanation when you click the pattern name.
+- **Idea history** (tabs: Idea history, What the tool learned) with the counts above it (ideas, win rate, net, today, target / stop loss / time exit / waiting) and the note about the daily loss limit below it, next to **Market context**.
+- **Recent patterns, Market news and Skipped setups** side by side, then the collapsed Quick guide and the safety note.
+
+The paragraphs below describe each card in more detail (they were written for the earlier three-tier layout; the cards and numbers are the same).
+
+**The earlier description of the cards:**
 - **Top bar:** logo and title, market and data status (open / closed, data up to date or delayed), the time of the last update, and the controls, in one row (it wraps on a narrow window).
-- **Decision banner (the answer first):** a round status icon (amber for no trade, green for CE, red for PE), the title ("No trade right now", or "Buy CE (call) idea" / "Buy PE (put) idea") and one sentence. On the right are the four steps of the **Live analysis**: 1. Pattern, 2. Confirmation, 3. Filters, 4. Agreement, each a Pass / Fail card (hover for the detail) with one line saying where the decision stands and, while the market is open, when the next candle closes. When there is an idea, the BUY price, STOP LOSS and TARGET tiles show there too; the stop and target tiles also say what that is **per lot** in rupees (for example "Profit ₹30.00 / unit · ₹1,950 per lot"). A "Practice only" tag appears when the market is closed or the data is delayed, and a strip along the bottom explains why waiting is normal.
+- **Decision banner (the answer first):** a round status icon (amber for no trade, green for CE, red for PE), the title ("No trade right now", or "Buy CE (call) idea" / "Buy PE (put) idea") and one sentence. On the right are the four steps of the **Live analysis**: 1. Pattern, 2. Confirmation, 3. Filters, 4. Agreement, each a Pass / Fail card (hover for the detail) with one line saying where the decision stands and, while the market is open, when the next candle closes. When there is an idea, the BUY price, STOP LOSS and TARGET tiles show there too; the stop and target tiles also say what that is **per lot** in rupees (for example "Profit ₹30.00 / unit · ₹1,950 per lot"). A "Practice only" tag appears when the market is closed or the data is delayed, and a strip along the bottom explains why waiting is normal. Under the steps, two lines are always visible (information only: no rule, alert or idea uses them): **Market lean** shows four plain votes, the 15 minute trend, the 60 minute trend, price against VWAP and EMA 9 against EMA 21, each up, down or unknown, and the result ("Leans CE (up)" when up beats down by 2 or more, "Leans PE (down)" for the reverse, otherwise "Mixed"). **Closest to an idea · last hour** shows the setup of the last hour (12 candles) that passed the most checks, for example "Bullish Marubozu CE 10:20, 7 of 8 checks" with a small progress bar and what blocked it, or says that no pattern appeared. The checks are the must-pass checks plus the points check (3 of 4 points). If a pattern has just formed on the newest candle, it says it waits for the next candle to confirm it. The lean has not been shown to predict anything (section 7i: 12 learned-model tests found no skill in these kinds of inputs).
 - **Tier 1, the chart** (left) with, on the right, **Latest finished candle** (a small drawing of the candle, open / high / low / close, colour, trend before, and the pattern with its meaning) above the **Option chain (open interest)** card; **Trade details** appears below them only when there is an idea: the option, the index levels, a **Per lot** block (profit if the target is hit, loss if the stop loss is hit, in rupees for one lot), the **Next key level** (the nearest previous day / opening range / recent swing level in the way: its name, price and distance in points and in R, in red when it lies before the 2 R target; it is also drawn as a grey NEXT LEVEL line on the chart), the memory note and "How to place this trade", which starts closed.
   - Above the chart: price and change, the CE / PE legend, "Reset view", a row of chart options (below) and zoom presets (last 50 candles, last 100, All).
   - When there is an idea, dashed ENTRY, STOP LOSS, TARGET and NEXT LEVEL lines are drawn on the chart.
@@ -133,7 +148,7 @@ In the page: use the buttons at the top to pick NIFTY / SENSEX and 1 / 5 / 15 mi
 - **Tier 3, track record:** **Idea history** and **What the tool learned** (tabs in one card; click a row in the history to open its story, prices and chart), **Market news** (the latest headlines from the publishers' RSS feeds, with a "Market-moving" filter; section 3e), and **Recent setups with no idea**: the last 8 times a pattern appeared but no idea was made, each with the first rule that said no (for example "15 min trend DOWN, 60 min trend UP - does not agree"). This shows why you see so few ideas.
 - A collapsed **Quick guide** and a short safety note finish the page.
 
-**Chart options.** A row of buttons above the chart switches each item on or off; the page remembers your choice. Indicator lines come from the server and use only finished candles.
+**Chart options.** The VWAP / EMA switches, the **Overlays** menu and the **Panels** menu above the chart switch each item on or off (a tick = on); the page remembers your choice. Indicator lines come from the server and use only finished candles.
 
 | Option | Shows | Default |
 |---|---|---|
@@ -201,7 +216,7 @@ Yahoo only gives about 60 days of 5-minute candles and 7 days of 1-minute candle
 | Export to a CSV file | `python candle_store.py export --index nifty --interval 5m --out nifty_5m.csv` |
 | Download up to a year of 5m and 15m candles from Angel One | `python candle_store.py backfill --days 365` (options `--index`, `--interval`) |
 | Save futures candles with real volume from Angel One | `python candle_store.py backfill-futures` |
-| Save option-chain data (open interest) from Angel One | `python candle_store.py backfill-options` (options `--days`, `--strikes`, `--index`) |
+| Save option-chain data (open interest) from Angel One | `python candle_store.py backfill-options` (options `--days`, `--strikes` default 10, `--expiries` default 2, `--index`) |
 
 Use the saved history in your own code (same format as the live candles):
 
@@ -211,7 +226,7 @@ df = load_candles("nifty", "5m")
 vix = load_vix()
 ```
 
-**Daily schedule:** a Windows scheduled task named `AI-Trading-Candle-Collect` runs every Monday to Friday at 4:00 pm (after the market closes). It has five steps, one after the other: `candle_store.py collect` (Yahoo candles and India VIX), `candle_store.py backfill-futures --days 5` (the futures volume), `candle_store.py backfill-options --days 5` (the option chain, about 3 minutes), `session_check.py --auto` (the end-of-day check, section 3d) and `news_feed.py fetch` (the market news, section 3e); the futures and option steps need the Angel One values in `.env`. If one step fails, the other still runs. If the PC was off at that time, it runs when the PC is next on and you are logged in. Run `collect` yourself at least once a week; if the PC is off for more than 7 days, those 1-minute candles are lost for good. To remove the task: `Unregister-ScheduledTask -TaskName "AI-Trading-Candle-Collect" -Confirm:$false` (PowerShell).
+**Daily schedule:** a Windows scheduled task named `AI-Trading-Candle-Collect` runs every Monday to Friday at 4:00 pm (after the market closes). It has five steps, one after the other: `candle_store.py collect` (Yahoo candles, India VIX and the global markets), `candle_store.py backfill-futures --days 5` (the futures volume), `candle_store.py backfill-options --days 5` (the option chain, about 3 minutes), `session_check.py --auto` (the end-of-day check, section 3d) and `news_feed.py fetch` (the market news, section 3e); the futures and option steps need the Angel One values in `.env`. If one step fails, the other still runs. If the PC was off at that time, it runs when the PC is next on and you are logged in. Run `collect` yourself at least once a week; if the PC is off for more than 7 days, those 1-minute candles are lost for good. To remove the task: `Unregister-ScheduledTask -TaskName "AI-Trading-Candle-Collect" -Confirm:$false` (PowerShell).
 
 The backtest still downloads from Yahoo by default. To test on your saved history, load it with `load_candles` and pass it to `compute_features` and `run_backtest`, or export a CSV and use `candle_backtest.py --csv`. `candle_baseline.py` and `candle_research.py` already read the saved history.
 
@@ -233,7 +248,7 @@ The indexes themselves have no volume, so volume and a real VWAP come from the i
 
 ### Option chain (`backfill-options`)
 
-Saves what other traders are holding: for the **nearest expiry**, the at-the-money strike plus 5 strikes each side (calls and puts, 22 contracts per index), the 5-minute price, volume and **open interest (OI)**. They go into the `option_oi` table in `market_data.db`. Read-only, no orders.
+Saves what other traders are holding: for the **nearest 2 expiries**, the at-the-money strike plus 10 strikes each side (calls and puts, 84 contracts per index; change with `--expiries` and `--strikes`), the 5-minute price, volume and **open interest (OI)**. (Until 27 Nov 2026 it saved only the nearest expiry and 5 strikes each side; the wider saving starts from the next run, so the second expiry has no older history.) The run takes about 10 minutes instead of 3. The dashboard and the optional `oi_*` checks still read only the nearest expiry, so nothing visible changes. They go into the `option_oi` table in `market_data.db`. Read-only, no orders.
 
 - The current index level comes from your saved 5m candles, so run `collect` first on a new database.
 - Safe to repeat: running it again updates rows, never duplicates them. The running candle is never saved, and one failing contract does not stop the others. A contract that expires today is still saved after the close.
@@ -333,6 +348,41 @@ SENSEX 84400 CE - SL 252 ------ OLD SL 248 | MP 260
 
 `SL` is the stop to use now, `OLD SL` the one before (the first message shows your first stop), `MP` the option's market price now (an estimate). Advice only: change the order yourself.
 
+**Live target message** (Angel One data only; for a running idea that had a new-idea alert). The ✅ TARGET HIT message above is sent only after the candle that touched the target has closed, up to 5 minutes later, and it is based on the index level. A second check looks at the **live option price** every 15 seconds on weekdays from 9:15 to 15:30 and sends this once, the moment the option reaches its saved target price:
+
+```
+🎯 TARGET PRICE REACHED - SENSEX 84400 CE
+Option price now 716 (target 714.2)
+Live price check. The result is confirmed when the candle closes.
+```
+
+The same check sends a stop loss message once, when the live option price falls to the saved stop loss price (the first stop, not the trailing one):
+
+```
+🛑 STOP LOSS PRICE REACHED - SENSEX 84400 CE
+Option price now 568 (stop loss 569.25)
+Live price check. The result is confirmed when the candle closes.
+```
+
+Only one of the two is sent per idea.
+
+**Watch-only heads-up** (not a trade idea). Some setups are exactly ONE check short of an idea: a pattern with at least 3 of 4 points, where only one must-pass check failed (for example the next candle did not confirm, the 15 and 60 minute trends did not agree, or the trend strength was weak). When that happens on the newest finished candle, you get this message once for that candle:
+
+```
+👀 WATCH ONLY - NOT A TRADE IDEA (NIFTY 5m)
+Bearish Engulfing leans PE on the 01 Dec 11:00 candle
+Points 3 of 4, price 25912.4
+Blocked by: Next candle did not close below the signal candle low
+
+One check was missing, so no idea and no paper trade was made.
+```
+
+It uses the same rules as the real decision, so it never disagrees with it. No paper trade is made, nothing goes into the journal, the idea history and the win rate, and no target or stop loss is given. The time of day, expiry afternoon and VIX blocks never send a heads-up. Limits: once per candle, at most 6 per day (`NEAR_MISS_MAX`), and only for the markets in `ALERT_MARKETS`. Set `NEAR_MISS_ALERTS=0` to turn it off. Sent messages are remembered in `near_miss_sent.json`.
+
+**Two prices are checked, either one is enough:** the live option price against the saved option target / stop loss price, and the live **index level** against the idea's index target / stop (CE: target above, stop below; PE: the other way round). The option prices are estimates and can be off (they were on 30 Nov: the option reached its target price before the index did, and an idea's saved option stop was never reached although its index stop was), so the index check catches those. The message shows whichever lines apply, for example `SENSEX now 84622 (target 84622)`. The check also covers an idea that is still **waiting for its first candle to close** (an idea that is stopped within the candle right after the alert is exactly the case that needs it). Each check costs one light price request per idea every 15 seconds.
+
+The paper result is not changed by it (the journal still ends the idea by the index target on a closed candle). Every message sent to Telegram is also printed in the terminal with its send time (`[telegram] sent at 13:20:41: ...`), so a delay can be measured.
+
 ### Cautions
 
 - **Keep the token private.** It belongs only in `.env`, which Git ignores. Do not put it in `.env.example`, in the code, in a screenshot or in a chat. If it leaks, open @BotFather, send `/revoke`, pick your bot and put the new token in `.env`.
@@ -369,7 +419,7 @@ SENSEX 84400 CE - SL 252 ------ OLD SL 248 | MP 260
 
 The dashboard keeps a local copy of market headlines so you can see what was happening around a move, and so history builds up for later study. **News is context only: no rule, alert or check uses it**, and it cannot be tested as a predictor until enough history is stored (a feed only offers its latest 10 to 60 stories).
 
-- **Where it comes from:** the publishers' own public RSS feeds, listed in `FEEDS` in `news_feed.py`: Mint (markets, companies), Economic Times (markets, top stories), Moneycontrol (top news), Business Standard (markets), BusinessLine (markets) and RBI (press releases). The `robots.txt` of each site allows these paths (checked when they were chosen). Add or remove feeds in that list; **check a publisher's terms before adding one.** RSS feeds are offered for syndication, and this project is for personal use.
+- **Where it comes from:** the publishers' own public RSS feeds, listed in `FEEDS` in `news_feed.py`: Mint (markets, companies), Economic Times (markets, top stories), Moneycontrol (top news), Business Standard (markets), BusinessLine (markets) and RBI (press releases). Since 27 Nov 2026, ten more feeds are **saved only** (`SAVE_ONLY` in `news_feed.py`): Mint economy, Economic Times economy and stocks, Business Standard economy and companies, BusinessLine economy, NDTV Profit, SEBI press releases, BBC business and US Federal Reserve press releases. They build history for a later news test (more Indian business news plus global cues that move the Indian open); they are never shown on the page and never sent as Telegram alerts. Remove a key from `SAVE_ONLY` to show it. CNBC was left out because its robots.txt blocks the feed. The `robots.txt` of each site allows these paths (checked when they were chosen). Add or remove feeds in that list; **check a publisher's terms before adding one.** RSS feeds are offered for syndication, and this project is for personal use.
 - **What is stored** (table `news` in `market_data.db`): the headline, a snippet of at most 300 characters, the publish time, the feed, and the link back to the article. The page shows the headline as a link to the publisher. Stories older than 365 days are removed (kept long on purpose: after a few months of saved headlines a news filter can finally be tested on the candle history; the feeds only show recent stories, so saving starts the day the dashboard first ran it and only continues while the dashboard is open).
 - **Polite fetching:** while the dashboard runs, a background loop looks every minute but asks each feed only when it is due: every 10 minutes during market hours (weekdays 9:00 to 16:00 IST), every hour otherwise. It uses conditional requests (ETag / Last-Modified) where a feed supports them, an honest User-Agent (`candle-signal-lab/1.0`), a 15 second timeout and a 2 MB limit, and a failing feed is not asked again before its normal time. One broken feed never stops the others. Use `--no-news` to switch the loop off. The 16:00 scheduled task also fetches once, so some history is kept on days the dashboard is not running (a feed only keeps its latest stories, so a long gap loses stories).
 - **Tags** are plain keyword rules (`TAG_RULES`): index, rbi, fed, inflation, gdp, budget, crude, rupee, fii, geopolitics, results, ipo, us market and big move. **Market-moving** means one of rbi, fed, inflation, gdp, budget, fii, geopolitics or a big move in an index / US market (one stock surging does not count). The rules are simple and sometimes wrong (for example a headline with the word "attack" gets the geopolitics tag); change them in `TAG_RULES` and run `python news_feed.py retag`.
@@ -677,6 +727,50 @@ A ladder **raises the win rate but not the average**: what it saves on trades th
 
 ---
 
+## 7i. Learned model research (`python brain_lab.py`)
+
+Question: can a model that LEARNS from the saved candles find an edge that fixed rules did not? Run `python brain_lab.py` (about 2 minutes per model; options `--index`, `--interval 5m|15m`, `--model gbm|forest|mlp`, `--runs`). It reads `market_data.db`, writes nothing and changes no live rules. Needs `scikit-learn` (in `requirements.txt`).
+
+- **Samples:** every candle in the trading window, both sides (about 32,000 per market), not only pattern setups.
+- **Features** (known at the candle close): candle shape, last returns, trend 15m/60m, distance to VWAP / EMAs / key levels / opening range / swings, gap, ADX, VIX, time of day, expiry day. Volume is left out (the index has none).
+- **Label:** the net result in R of a plain trade at the next open: stop 1 ATR, target 2 ATR, 0.1 R cost, same simulator as every other test.
+- **Walk-forward:** first 100 days only for the first training; then re-trained every 5 trading days on older data only and tested on the next 5 days, so every prediction is out-of-sample. A trade is taken when the predicted net R is at least +0.15, one trade at a time. All numbers were fixed before looking at results and not tuned.
+- **Gate:** the same as section 7d (60+ trades, average above 0, 3 of 4 blocks positive, 95% range above 0, beats random entries p < 0.01).
+
+**First result (151 out-of-sample days, 5m):** 0 of 2 markets passed. The predictions have no skill: correlation with the real result is between -0.02 and +0.02 (0 = nothing). NIFTY: 329 trades, average +0.00R, p 0.11 vs random entries. SENSEX: 352 trades, average -0.07R, p 0.34. So on one year of 5-minute candles these features carry no learnable edge, same as the fixed rules. Re-run as the data grows, and before adding new inputs (news, option-chain history) test them the same way.
+
+**Challengers (written down before running, not tuned):** `forest` = extra-trees (a different way to learn); `mlp` = a small neural network that sees the last 30 candles as raw shapes (open / high / low / close relative to the decision close, in ATR units, mirrored for PE) plus the same features; and the first model on 15-minute candles.
+
+| Model | Market | Trades | Average | Correlation (0 = no skill) | p vs random | Gate |
+|---|---|---|---|---|---|---|
+| gbm 5m | NIFTY / SENSEX | 329 / 352 | +0.00R / -0.07R | +0.02 / 0.00 | 0.11 / 0.34 | fail |
+| forest 5m | NIFTY / SENSEX | 6 / 34 | too few trades | about 0 | 0.11 / 0.67 | fail |
+| mlp 5m | NIFTY / SENSEX | 1,021 / 993 | -0.09R / -0.08R | +0.03 / +0.01 | 0.36 / 0.38 | fail |
+| gbm 15m | NIFTY / SENSEX | 148 / 115 | -0.02R / -0.03R | about 0 | 0.20 / 0.21 | fail |
+
+**Conclusion:** 0 of 8 tests passed and every model's predictions have correlation about 0. Neither a different model type, a neural network on raw candle shapes nor 15-minute candles found anything. With one year of price-only data the limit is the information, not the model. The next real chance is NEW information (saved news, option-chain history) once enough days are stored; test it with this same walk-forward and gate. `python test_brain_lab.py` checks that features and global cues use only the past, that predictions are only out-of-sample, and that random-walk data does not pass.
+
+**Global-cues experiment (27 Nov 2026):** the same first model with the overnight global markets added as features (`python brain_lab.py --global`, `global_cues.py`). For an Indian day the values are the last global close dated BEFORE that day (a US close of Thursday is known on Friday morning), so nothing from the future is used. Written down before running: gbm, 5m and 15m, both markets.
+
+| Model | Market | Trades | Average | Correlation | p vs random | Gate |
+|---|---|---|---|---|---|---|
+| gbm + global 5m | NIFTY / SENSEX | 287 / 401 | -0.05R / -0.03R | +0.03 / +0.01 | 0.26 / 0.23 | fail |
+| gbm + global 15m | NIFTY / SENSEX | 89 / 90 | -0.10R / -0.01R | about 0 | 0.49 / 0.24 | fail |
+
+**Result:** 0 of 4 passed, so the overnight global markets add no skill either (12 learned-model tests so far, none passed). What is left to test is saved news and option-chain history, which need 2 to 3 months of saved days.
+
+**Initial Balance experiment (1 Dec 2026):** the first-hour range (9:15 to 10:15, from a trading-course PDF in `learning-data`) added as features (`python brain_lab.py --ib`): the close against the IB high and low, the position inside the IB, how far the day has extended beyond it (the "trend day" idea), the IB width in ATR and against the last 10 days. Known at each candle's close, nothing from the future (`test_brain_lab.py` checks it). Run with and without the features on the same days, so the two columns compare directly.
+
+| Model | Market | Without IB: trades / avg | With IB: trades / avg | Gate |
+|---|---|---|---|---|
+| gbm 5m | NIFTY | 330 / -0.001R | 306 / -0.037R | fail both |
+| gbm 5m | SENSEX | 353 / -0.061R | 362 / -0.057R | fail both |
+| forest 5m | NIFTY | 6 / +0.90R | 15 / +0.53R | fail both (too few trades) |
+| forest 5m | SENSEX | 34 / -0.20R | 27 / +0.05R | fail both (too few trades) |
+| gbm 15m | NIFTY / SENSEX | 148 / -0.02R, 115 / -0.03R | 141 / -0.07R, 127 / -0.01R | fail both |
+
+**Result:** 0 of 8 new runs passed, and the predictions still correlate about 0 with the real result (between -0.05 and +0.05), with or without IB. The Initial Balance adds no skill. The forest runs with a few trades and a high average are the small-sample noise the "at least 60 trades" rule exists for. 20 learned-model tests so far, none passed.
+
 ## 8. Idea history (success or failed)
 
 The "Trade idea" card clears when the next candle comes. The idea is NOT lost. Every idea is saved automatically in **Idea history** (the section below the chart) with:
@@ -816,7 +910,7 @@ ANGEL_TOTP_SECRET=
 - The rules and tests were first checked offline with fake candles. Angel One was tested with a real account outside market hours; a full live market session on Angel One data (including alerts) still needs to be watched.
 - **The end of the session in the index candles is not real trading.** Angel One's NIFTY / SENSEX feed has no 15:15 and 15:20 candle (a full day has 73 candles, not 75), and its 15:25 candle is a single-price closing print (open = high = low = close) that the dashboard drops like an unfinished candle, so NIFTY's last live candle after the close is 15:10. In your saved database about a quarter of the days have flat 15:15 / 15:20 / 15:25 candles (from the Yahoo collection). Ideas are never made after 3 pm, so decisions are not affected, and `session_check.py` treats 15:10 as the last real candle. **Measured effect on the ATR: none.** I recomputed the ATR without the flat late candles and compared (all four markets, one year): the ATR of the first six candles of the day is 0.997 to 1.002 times the old value on average (median 1.000), the rules give exactly the same signals, the stop distance changes on only 6 to 9 signals (at most 13%), and the backtest result is the same to three decimals. **One real weakness was found and fixed:** a trade used to be closed only at the day's last candle (15:25). When that candle was missing, a late-day trade that had not hit its stop or target (an idea entered after about 1:10 pm) stayed OPEN and was never closed; in the live feed the 15:25 closing print is often flat and dropped, so such an idea would have stayed "waiting" in the journal (not counted in the daily limit, no result alert). Now the newest candle of a day closes the trade as soon as a candle of the next day exists, and a session that is still running stays open. The saved-data backtests are unchanged (all four markets give exactly the same trades as before), because the database has a 15:25 candle on 247 of 248 days. A late-day idea on the live feed is therefore closed when the next morning's first candle arrives, at the 15:10 close. After the close the page no longer says "candle running".
 - Yahoo gives only about 60 days of 5-minute candles. With Angel One you can save a year (section 3b); the one-year result is in section 7c and shows no proven edge.
-- Option-chain (OI) history is short too: it starts on 19 Nov 2026 and only grows daily; it covers only the nearest expiry and the strikes around the index level of each day.
+- Option-chain (OI) history is short too: it starts on 19 Nov 2026 and only grows daily; from 27 Nov 2026 it covers the nearest two expiries and 10 strikes each side of the index level of each day (before that, only the nearest expiry and 5 strikes each side).
 - Futures volume history is short: expired contracts cannot be downloaded, so it only grows from when it was first saved. The index candles themselves have no volume, so in the long backtests VWAP is the plain average price for most days.
 - With Yahoo, option prices are **estimates** (live option prices come only from Angel One). A real exit can also be worse than the stop price if the market moves very fast.
 - Market holidays are only as complete as `holidays.csv`, which has only 24 Nov 2026 and 25 Dec 2026 so far. Add the other NSE / BSE holidays yourself (section 3d).

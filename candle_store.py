@@ -91,6 +91,12 @@ CREATE TABLE IF NOT EXISTS vix_daily (
     day   TEXT PRIMARY KEY,         -- YYYY-MM-DD
     close REAL
 );
+CREATE TABLE IF NOT EXISTS global_daily (
+    sym   TEXT NOT NULL,            -- sp500 / nasdaq / usvix / crude / brent / gold / dxy / usdinr / us10y (global_cues.py)
+    day   TEXT NOT NULL,            -- YYYY-MM-DD of that market's close
+    close REAL,
+    PRIMARY KEY (sym, day)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS collect_log (
     run_at TEXT, idx TEXT, interval TEXT, fetched INTEGER, first_ts TEXT, last_ts TEXT, note TEXT
 );
@@ -232,9 +238,9 @@ def load_futures(index: str, interval: str, path: str = DB_FILE) -> pd.DataFrame
 
 
 def backfill_option_chain(con, index: str, days: int = 5, strikes: int = 5, spot: float = None,
-                          now: datetime = None, log=print, contracts=None, fetch=None) -> str:
+                          now: datetime = None, log=print, contracts=None, fetch=None, expiries: int = 1) -> str:
     """
-    Save 5-minute price, volume and OPEN INTEREST of the nearest-expiry option contracts around the
+    Save 5-minute price, volume and OPEN INTEREST of the option contracts of the nearest `expiries` expiries around the
     current index level (ATM +/- `strikes` steps, calls and puts) into the option_oi table.
     Only for contracts that are still listed (expired contracts cannot be downloaded), so run it daily.
     Read-only, no orders. One failing contract does not stop the others.
@@ -249,7 +255,7 @@ def backfill_option_chain(con, index: str, days: int = 5, strikes: int = 5, spot
             if row is None:
                 return "no index candles saved yet, so the current level is unknown (run collect first)"
             spot = row[0]
-        contracts = angel_option_contracts(index, spot, strikes, now)
+        contracts = angel_option_contracts(index, spot, strikes, now, expiries)
     if not contracts:
         return "no option contracts found"
     fetch = fetch or fetch_angel_option_history
@@ -272,7 +278,7 @@ def backfill_option_chain(con, index: str, days: int = 5, strikes: int = 5, spot
         with con:
             con.executemany("INSERT OR REPLACE INTO option_oi VALUES (?,?,?,?,?,?,?,?)", rows)
         saved += len(rows)
-    log(f"    {index.upper()} options {contracts[0]['expiry']:%d %b %Y}: {len(contracts)} contracts, {saved} rows")
+    log(f"    {index.upper()} options {', '.join(sorted({c['expiry'].strftime('%d %b %Y') for c in contracts}))}: {len(contracts)} contracts, {saved} rows")
     note = f"ok" if not failed else f"{failed} contracts failed ({last_error})"
     con.execute("INSERT INTO collect_log VALUES (?,?,?,?,?,?,?)",
                 (datetime.now(IST).isoformat(timespec="seconds"), index, "options", saved,
@@ -367,7 +373,8 @@ def main():
     p.add_argument("--days", type=int, default=365, help="backfill: how many days back (default 365)")
     p.add_argument("--index", choices=list(INDEXES), help="only this index (default: both)")
     p.add_argument("--interval", choices=list(INTERVAL_MINUTES), help="only this candle size (default: all)")
-    p.add_argument("--strikes", type=int, default=5, help="backfill-options: strikes each side of the current level (default 5)")
+    p.add_argument("--strikes", type=int, default=10, help="backfill-options: strikes each side of the current level (default 10)")
+    p.add_argument("--expiries", type=int, default=2, help="backfill-options: how many of the nearest expiries to save (default 2)")
     p.add_argument("--no-vix", action="store_true", help="do not collect India VIX")
     p.add_argument("--db", default=DB_FILE)
     p.add_argument("--out", help="export: CSV file to write")
@@ -396,7 +403,7 @@ def main():
         telegram_notify.load_env_file()
         for idx in ([args.index] if args.index else INDEXES):
             print(f"{idx.upper()} option chain: downloading from Angel One...")
-            print(f"  -> {backfill_option_chain(con, idx, args.days if args.days != 365 else 5, args.strikes)}")
+            print(f"  -> {backfill_option_chain(con, idx, args.days if args.days != 365 else 5, args.strikes, expiries=args.expiries)}")
         print()
         status(con)
     elif args.action == "backfill":
@@ -414,6 +421,11 @@ def main():
                 print(f"{idx.upper():<7}{interval:<4} {collect_one(con, idx, interval)}")
         if not args.no_vix:
             print(collect_vix(con))
+        try:                                      # global markets for research (global_cues.py); never stops the run
+            import global_cues
+            print(global_cues.collect(con))
+        except Exception as error:
+            print(f"global cues: skipped ({error})")
         print()
         status(con)
     con.close()

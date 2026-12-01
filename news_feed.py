@@ -13,6 +13,7 @@ Politeness (these are other people's servers):
   - robots.txt of each feed's site was checked when the feeds were chosen (all allow these paths)
 
 News is CONTEXT only. No trading rule uses it, and it cannot be tested as a predictor until enough history is stored.
+Some feeds are SAVE_ONLY: stored for that later test, never shown on the page and never sent as an alert.
 
 Run:   python news_feed.py fetch            fetch every feed that is due (the dashboard does this by itself)
        python news_feed.py fetch --force    ignore the waiting times
@@ -48,8 +49,25 @@ FEEDS = [
     ("bs_markets", "Business Standard", "https://www.business-standard.com/rss/markets-106.rss"),
     ("businessline_markets", "BusinessLine", "https://www.thehindubusinessline.com/markets/feeder/default.rss"),
     ("rbi_press", "RBI", "https://www.rbi.org.in/pressreleases_rss.xml"),
+    # --- saved for later study only (see SAVE_ONLY): more Indian business news, SEBI, and global news. robots.txt of each
+    #     site allowed these paths when they were added (the Federal Reserve site has no robots.txt). ---
+    ("mint_economy", "Mint", "https://www.livemint.com/rss/economy"),
+    ("et_economy", "Economic Times", "https://economictimes.indiatimes.com/news/economy/rssfeeds/1373380680.cms"),
+    ("et_stocks", "Economic Times", "https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms"),
+    ("bs_economy", "Business Standard", "https://www.business-standard.com/rss/economy-102.rss"),
+    ("bs_companies", "Business Standard", "https://www.business-standard.com/rss/companies-101.rss"),
+    ("businessline_economy", "BusinessLine", "https://www.thehindubusinessline.com/economy/feeder/default.rss"),
+    ("ndtv_profit", "NDTV Profit", "https://feeds.feedburner.com/ndtvprofit-latest"),
+    ("sebi_press", "SEBI", "https://www.sebi.gov.in/sebirss.xml"),
+    ("bbc_business", "BBC", "https://feeds.bbci.co.uk/news/business/rss.xml"),
+    ("fed_press", "US Federal Reserve", "https://www.federalreserve.gov/feeds/press_all.xml"),
 ]
 PUBLISHER = {key: name for key, name, _ in FEEDS}
+# These feeds are only SAVED, so months of history build up for a news test later. They are not shown on the page and
+# never sent as Telegram alerts (nothing visible changes). To show them, remove a key here.
+SAVE_ONLY = ("mint_economy", "et_economy", "et_stocks", "bs_economy", "bs_companies", "businessline_economy",
+             "ndtv_profit", "sebi_press", "bbc_business", "fed_press")
+_SHOWN = " AND source NOT IN (" + ",".join("'" + k + "'" for k in SAVE_ONLY) + ")"
 
 INTERVAL_MARKET = 600        # seconds between requests to one feed, weekdays 9:00-16:00 IST
 INTERVAL_OFF = 3600          # the rest of the time
@@ -189,6 +207,8 @@ def latest(con: sqlite3.Connection, limit: int = 15, important_only: bool = Fals
     if since_ts is not None:
         where.append("published >= ?")
         args.append(since_ts)
+    where.append("source NOT IN (" + ",".join("?" * len(SAVE_ONLY)) + ")")      # the save-only feeds are not shown
+    args.extend(SAVE_ONLY)
     rows = con.execute(
         "SELECT id, source, published, title, summary, link, guid, tags FROM news"
         + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY published DESC, id DESC LIMIT ?",
@@ -226,7 +246,7 @@ def pending_alerts(con: sqlite3.Connection, now: int) -> list:
     done = {r[0] for r in con.execute("SELECT title_key FROM news_alerted WHERE title_key != ''")}
     rows = con.execute(
         "SELECT id, source, published, title, summary, link, guid, tags FROM news "
-        "WHERE published >= ? AND id NOT IN (SELECT news_id FROM news_alerted) ORDER BY published DESC, id DESC LIMIT 200",
+        "WHERE published >= ? AND id NOT IN (SELECT news_id FROM news_alerted)" + _SHOWN + " ORDER BY published DESC, id DESC LIMIT 200",
         (now - ALERT_MAX_AGE,)).fetchall()
     send, seen = [], set(done)
     with con:

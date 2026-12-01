@@ -145,6 +145,11 @@ def send_async(text: str, attempts: int = 2) -> threading.Thread:
         for attempt in range(1, attempts + 1):
             try:
                 send_message(text)
+                try:                                   # so a delay can be measured (ASCII only: a log file can reject emojis)
+                    first = text.splitlines()[0][:70].encode("ascii", "ignore").decode().strip()
+                    print(f"[telegram] sent at {time.strftime('%H:%M:%S')}: {first}")
+                except Exception:
+                    pass
                 return
             except TelegramError as error:
                 if attempt == attempts:
@@ -279,6 +284,47 @@ def format_trail(info: dict) -> str:
     if adv.get("now_option") is not None:
         text += f" | MP {_price(adv['now_option'])}"
     return text
+
+
+def _live_lines(info: dict, kind: str) -> str:
+    """Shared body of the live target / stop loss messages: the option price and / or the index level that triggered it."""
+    level, idx_level = ("target_price", "index_target") if kind == "target" else ("stop_price", "index_stop")
+    word = "target" if kind == "target" else "stop loss"
+    lines = []
+    if info.get("price") is not None and info.get(level) is not None:
+        lines.append(f"Option price now {_price(info['price'])} ({word} {_price(info[level])})")
+    if info.get("index_price") is not None and info.get(idx_level) is not None:
+        lines.append(f"{str(info.get('index', 'Index')).upper()} now {_price(info['index_price'])} ({word} {_price(info[idx_level])})")
+    lines.append("Live price check. The result is confirmed when the candle closes.")
+    return "\n".join(lines)
+
+
+def format_live_target(info: dict) -> str:
+    """
+    Sent the moment the LIVE option price reaches the saved target price, or the live index reaches the idea's index
+    target, without waiting for the candle to close. info: option, price, target_price, index, index_price, index_target.
+    """
+    return f"🎯 TARGET PRICE REACHED - {info.get('option', '')}\n" +_live_lines(info, "target")
+
+
+def format_live_stop(info: dict) -> str:
+    """Sent the moment the LIVE option price falls to the saved stop loss price, or the live index reaches the index stop."""
+    return f"🛑 STOP LOSS PRICE REACHED - {info.get('option', '')}\n" +_live_lines(info, "stop")
+
+
+def format_near_miss(info: dict) -> str:
+    """
+    A heads-up for a setup that was ONE check short of a trade idea. Not a trade idea: no paper trade is made.
+    info: index, interval, time, setup, side, score, max_score, blocker, price.
+    """
+    return "\n".join([
+        f"\U0001F440 WATCH ONLY - NOT A TRADE IDEA ({str(info.get('index', '')).upper()} {info.get('interval', '')})",
+        f"{info.get('setup', '')} leans {info.get('side', '')} on the {info.get('time', '')} candle",
+        f"Points {info.get('score')} of {info.get('max_score', 4)}, price {_price(info.get('price'))}",
+        f"Blocked by: {info.get('blocker', '')}",
+        "",
+        "One check was missing, so no idea and no paper trade was made.",
+    ])
 
 
 def format_news(items: list) -> str:

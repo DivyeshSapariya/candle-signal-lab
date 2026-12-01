@@ -343,6 +343,20 @@ def fetch_angel_future(index: str, interval: str, start: datetime, end: datetime
                              instrument=(contract["exchange"], contract["token"]))
 
 
+ANGEL_INDEX_SYMBOL = {"nifty": "Nifty 50", "sensex": "SENSEX"}
+
+
+def fetch_angel_index_price(index: str) -> float:
+    """The live index level (last traded price), one light request. Used for the live target / stop loss alerts."""
+    client = _angel_login()
+    exchange, token = ANGEL_INDEX[index]
+    res = _angel_request(lambda: client.ltpData(exchange, ANGEL_INDEX_SYMBOL[index], token))
+    ltp = (res or {}).get("data", {}).get("ltp")
+    if not ltp:
+        raise RuntimeError(f"Angel One returned no index price: {res}")
+    return float(ltp)
+
+
 def fetch_angel_option(index: str, strike: int, side: str) -> dict:
     """
     Finds the nearest-expiry option contract and returns its live price.
@@ -381,11 +395,11 @@ def fetch_angel_option(index: str, strike: int, side: str) -> dict:
     return {"ltp": float(ltp), "symbol": row["symbol"], "expiry": expiry}
 
 
-def angel_option_contracts(index: str, spot: float, strikes: int = 5, now: datetime = None) -> list:
+def angel_option_contracts(index: str, spot: float, strikes: int = 5, now: datetime = None, expiries: int = 1) -> list:
     """
-    The option contracts of the nearest expiry whose strike is within `strikes` steps of `spot`
-    (both calls and puts). Judged from 9:00 am of today so a contract that expires TODAY is still
-    included after the close. Returns [{expiry, symbol, token, exchange, strike, side}], sorted by strike.
+    The option contracts of the nearest `expiries` expiries (default 1) whose strike is within `strikes` steps of
+    `spot` (both calls and puts). Judged from 9:00 am of today so a contract that expires TODAY is still
+    included after the close. Returns [{expiry, symbol, token, exchange, strike, side}], sorted by expiry, strike.
     """
     segment, name = OPTION_SEGMENT[index]
     now = (now or datetime.now(IST)).replace(hour=9, minute=0, second=0, microsecond=0)
@@ -408,12 +422,14 @@ def angel_option_contracts(index: str, spot: float, strikes: int = 5, now: datet
                      "strike": strike, "side": symbol[-2:]})
     if not rows:
         return []
-    nearest = min(r["expiry"] for r in rows)
-    rows = [r for r in rows if r["expiry"] == nearest]
-    levels = sorted({r["strike"] for r in rows})
-    atm = min(range(len(levels)), key=lambda i: abs(levels[i] - spot))
-    keep = set(levels[max(0, atm - strikes): atm + strikes + 1])
-    return sorted((r for r in rows if r["strike"] in keep), key=lambda r: (r["strike"], r["side"]))
+    out = []
+    for expiry in sorted({r["expiry"] for r in rows})[:max(1, expiries)]:
+        mine = [r for r in rows if r["expiry"] == expiry]
+        levels = sorted({r["strike"] for r in mine})
+        atm = min(range(len(levels)), key=lambda i: abs(levels[i] - spot))
+        keep = set(levels[max(0, atm - strikes): atm + strikes + 1])
+        out += sorted((r for r in mine if r["strike"] in keep), key=lambda r: (r["strike"], r["side"]))
+    return out
 
 
 def option_lot_size(index: str):

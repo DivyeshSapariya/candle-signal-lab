@@ -146,9 +146,29 @@ def main():
                 raise urllib.error.URLError("down")
             return FakeResponse(RSS)
         result = nf.fetch_all(con2, now, mixed, pause=0)
-        assert result["fetched"] == len(nf.FEEDS) and result["errors"] == 2 and result["new"] > 0, result
+        down = sum(1 for _, _, url in nf.FEEDS if "livemint" in url)
+        assert result["fetched"] == len(nf.FEEDS) and result["errors"] == down and result["new"] > 0, result
         s = nf.status(con2)
-        assert s["items"] > 0 and sum(1 for f in s["feeds"] if not f["ok"]) == 2
+        assert s["items"] > 0 and sum(1 for f in s["feeds"] if not f["ok"]) == down
+
+        # --- save-only feeds are stored, but never shown and never sent as an alert ---
+        assert set(nf.SAVE_ONLY) <= {k for k, _, _ in nf.FEEDS}
+        con3 = candle_store.connect(os.path.join(tmp, "n3.db"))
+        t0 = int(now.timestamp())
+        quiet = nf.SAVE_ONLY[0]
+        nf.save_items(con3, quiet, [{"title": "Sensex crashes 900 points", "link": "https://example.com/q", "guid": "q1",
+                                     "published": t0 - 60, "summary": ""}], t0)
+        nf.save_items(con3, "et_top", [{"title": "Nifty plunges on rate fear", "link": "https://example.com/s", "guid": "s1",
+                                        "published": t0 - 60, "summary": ""}], t0)
+        assert con3.execute("SELECT COUNT(*) FROM news WHERE source=?", (quiet,)).fetchone()[0] == 1, "must be saved"
+        assert [r["title"] for r in nf.latest(con3, 10)] == ["Nifty plunges on rate fear"], "save-only feed was shown"
+        nf.pending_alerts(con3, t0)                                      # the first call only switches alerts on
+        nf.save_items(con3, quiet, [{"title": "Sensex tumbles again", "link": "https://example.com/q2", "guid": "q2",
+                                     "published": t0 - 30, "summary": ""}], t0)
+        nf.save_items(con3, "et_top", [{"title": "Nifty tumbles again", "link": "https://example.com/s2", "guid": "s2",
+                                        "published": t0 - 30, "summary": ""}], t0)
+        assert [r["title"] for r in nf.pending_alerts(con3, t0)] == ["Nifty tumbles again"], "save-only feed sent an alert"
+        con3.close()
 
         # --- old items are removed after a year (and newer ones are kept) ---
         keep = int((now - timedelta(days=200)).timestamp())
